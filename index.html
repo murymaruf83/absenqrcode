@@ -2849,8 +2849,7 @@
     <div id="print-container-global"></div>
 
     <script src="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.0/js/bootstrap.bundle.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.0/js/bootstrap.bundle.min.js"></script>
-    <script src="./config.js"></script>   
+ <script src="./config.js"></script>  
    <script>
         // =========================================================================
         // KONFIGURASI APLIKASI
@@ -6617,8 +6616,8 @@
             const wb = XLSX.utils.book_new();
             const tot = REKAP_STATE.totals;
 
-            // Sheet 1: Rekap Jumlah H.T.I.S.A Per Hari / Per Bulan
-            const waktuRows = REKAP_STATE.summaryWaktu.map((r, idx) => ({
+            // Siapkan Sheet: Rekap Per Hari / Bulan
+            const waktuRows = (REKAP_STATE.summaryWaktu || []).map((r, idx) => ({
                 No: idx + 1,
                 Periode: r.label,
                 Hadir_H: r.h,
@@ -6642,13 +6641,15 @@
                 Persentase_Hadir: `${tot.persen}%`,
                 Keterangan_HTISA: tot.keterangan
             });
-            XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(waktuRows), "Rekap_HTISA_Periode");
+            const wsWaktu = XLSX.utils.json_to_sheet(waktuRows);
+            wsWaktu['!cols'] = [{ wch: 5 }, { wch: 24 }, { wch: 9 }, { wch: 12 }, { wch: 8 }, { wch: 9 }, { wch: 8 }, { wch: 8 }, { wch: 16 }, { wch: 38 }];
 
-            // Sheet 2: Rekap Jumlah H.T.I.S.A Per Siswa (mengikuti Filter & Urut aktif)
+            // Siapkan Sheet: Rekap Per Siswa (mengikuti Filter & Urut aktif)
             const listSiswaExport = REKAP_STATE.filteredSiswa || REKAP_STATE.summarySiswa || [];
+            const totSiswa = REKAP_STATE.filteredSiswaTotals || tot;
             const siswaRows = listSiswaExport.map((r, idx) => ({
                 No: idx + 1,
-                NIS: r.nis,
+                NIS: String(r.nis || ''),
                 Nama_Siswa: r.nama,
                 L_P: r.jenis_kelamin,
                 Kelas: r.kelas,
@@ -6661,14 +6662,32 @@
                 Persentase_Hadir: `${r.persen}%`,
                 Keterangan_HTISA: r.keterangan
             }));
-            XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(siswaRows), "Rekap_HTISA_Siswa");
+            if (siswaRows.length > 0) {
+                siswaRows.push({
+                    No: '',
+                    NIS: '',
+                    Nama_Siswa: `TOTAL (${listSiswaExport.length} Siswa)`,
+                    L_P: '',
+                    Kelas: '',
+                    Hadir_H: totSiswa.h,
+                    Terlambat_T: totSiswa.t,
+                    Ijin_I: totSiswa.i,
+                    Sakit_S: totSiswa.s,
+                    Alpa_A: totSiswa.a,
+                    Total: totSiswa.total,
+                    Persentase_Hadir: `${totSiswa.persen}%`,
+                    Keterangan_HTISA: totSiswa.keterangan
+                });
+            }
+            const wsSiswa = XLSX.utils.json_to_sheet(siswaRows);
+            wsSiswa['!cols'] = [{ wch: 5 }, { wch: 14 }, { wch: 26 }, { wch: 6 }, { wch: 10 }, { wch: 9 }, { wch: 12 }, { wch: 8 }, { wch: 9 }, { wch: 8 }, { wch: 8 }, { wch: 16 }, { wch: 38 }];
 
-            // Sheet 3: Detail Log Scan (mengikuti Filter & Urut aktif)
+            // Siapkan Sheet: Detail Log Scan (mengikuti Filter & Urut aktif)
             const listDetailExport = REKAP_STATE.filteredDetail || STATE.rekapData || [];
             const detailRows = listDetailExport.map((r, idx) => ({
                 No: idx + 1,
                 Tanggal: r.tanggal,
-                NIS: r.nis,
+                NIS: String(r.nis || ''),
                 Nama_Siswa: r.nama,
                 Jenis_Kelamin: r.jenis_kelamin,
                 Kelas: r.kelas,
@@ -6678,10 +6697,28 @@
                 Status_Pulang: r.status_pulang || '-',
                 Keterangan: r.keterangan || '-'
             }));
-            XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(detailRows), "Detail_Log_Scan");
+            const wsDetail = XLSX.utils.json_to_sheet(detailRows);
+            wsDetail['!cols'] = [{ wch: 5 }, { wch: 13 }, { wch: 14 }, { wch: 26 }, { wch: 14 }, { wch: 10 }, { wch: 12 }, { wch: 12 }, { wch: 8 }, { wch: 16 }, { wch: 34 }];
+
+            // Urutkan sheet agar tab yang sedang dibuka di aplikasi selalu menjadi Sheet 1 di Excel
+            const tabAktif = REKAP_STATE.activeTab || 'waktu';
+            if (tabAktif === 'siswa') {
+                XLSX.utils.book_append_sheet(wb, wsSiswa, "Rekap_HTISA_Siswa");
+                XLSX.utils.book_append_sheet(wb, wsWaktu, "Rekap_HTISA_Periode");
+                XLSX.utils.book_append_sheet(wb, wsDetail, "Detail_Log_Scan");
+            } else if (tabAktif === 'detail') {
+                XLSX.utils.book_append_sheet(wb, wsDetail, "Detail_Log_Scan");
+                XLSX.utils.book_append_sheet(wb, wsSiswa, "Rekap_HTISA_Siswa");
+                XLSX.utils.book_append_sheet(wb, wsWaktu, "Rekap_HTISA_Periode");
+            } else {
+                XLSX.utils.book_append_sheet(wb, wsWaktu, "Rekap_HTISA_Periode");
+                XLSX.utils.book_append_sheet(wb, wsSiswa, "Rekap_HTISA_Siswa");
+                XLSX.utils.book_append_sheet(wb, wsDetail, "Detail_Log_Scan");
+            }
 
             const tgl = document.getElementById('rekap-filter-tanggal').value;
-            const suffix = tgl || REKAP_STATE.periodeCode || getTodayStr();
+            const kls = document.getElementById('rekap-filter-kelas').value;
+            const suffix = (tgl || REKAP_STATE.periodeCode || getTodayStr()) + (kls ? `_Kls_${kls}` : '');
             XLSX.writeFile(wb, `Rekap_Absensi_QR_${suffix}.xlsx`);
         }
 
@@ -6782,11 +6819,11 @@
                         <td style="padding:4px; text-align:left;">${escapeHTML(r.keterangan)}</td>
                     </tr>`).join('') + `
                     <tr style="background:#f3f3f3; font-weight:bold;">
-                        <td colspan="5" style="padding:5px;">TOTAL KESELURUHAN</td>
-                        <td>${totSiswa.h}</td><td>${totSiswa.t}</td><td>${totSiswa.i}</td><td>${totSiswa.s}</td><td>${tot.a}</td>
-                        <td>${totSiswa.total}</td><td>${totSiswa.persen}%</td>
-                        <td style="text-align:left; padding:5px;">${escapeHTML(tot.keterangan)}</td>
-                    </tr>`;
+                     <td colspan="5" style="padding:5px;">TOTAL KESELURUHAN</td>
+                     <td>${totSiswa.h}</td><td>${totSiswa.t}</td><td>${totSiswa.i}</td><td>${totSiswa.s}</td><td>${totSiswa.a}</td>
+                     <td>${totSiswa.total}</td><td>${totSiswa.persen}%</td>
+                     <td style="text-align:left; padding:5px;">${escapeHTML(totSiswa.keterangan)}</td>
+                 </tr>`;
             } else {
                 const list = REKAP_STATE.summaryWaktu || [];
                 if (list.length === 0) return customAlert("Tidak ada data rekap untuk dicetak.");
