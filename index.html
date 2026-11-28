@@ -1415,6 +1415,9 @@
                             <button class="btn btn-sm btn-success fw-bold admin-only" onclick="openModalImportSiswa()">
                                 <i class="fas fa-file-excel me-1"></i> Import Excel/CSV
                             </button>
+							<button class="btn btn-sm btn-outline-success fw-bold" onclick="exportDataSiswaExcel()">
+                                <i class="fas fa-file-download me-1"></i> Export Excel
+                            </button>
 							<button class="btn btn-sm btn-warning text-dark fw-bold admin-only" onclick="openModalNaikKelas()">
                                 <i class="fas fa-level-up-alt me-1"></i> Kenaikan Kelas
                             </button>
@@ -5520,7 +5523,57 @@
 
             new bootstrap.Modal(document.getElementById('modalImportSiswa')).show();
         }
+        
+		function exportDataSiswaExcel() {
+            if (typeof XLSX === 'undefined') {
+                return customAlert("Pustaka SheetJS (XLSX) belum termuat. Periksa sambungan internet Anda.");
+            }
 
+            const kls = document.getElementById('siswa-filter-kelas').value;
+            const q = document.getElementById('siswa-search').value.trim().toLowerCase();
+
+            const list = (STATE.siswa || [])
+                .filter(s => {
+                    const matchKls = !kls || String(s.kelas || '').trim() === kls;
+                    const matchQ = !q || String(s.nis || '').toLowerCase().includes(q) || String(s.nama || '').toLowerCase().includes(q);
+                    return matchKls && matchQ;
+                })
+                .sort((a, b) => {
+                    if (typeof getUrutanTingkat === 'function' && typeof getTingkatKelas === 'function') {
+                        const ta = getUrutanTingkat(getTingkatKelas(a.kelas));
+                        const tb = getUrutanTingkat(getTingkatKelas(b.kelas));
+                        if (ta !== tb) return ta - tb;
+                    }
+                    return String(a.kelas || '').localeCompare(String(b.kelas || ''), 'id', { numeric: true, sensitivity: 'base' }) ||
+                        String(a.nama || '').localeCompare(String(b.nama || ''), 'id', { sensitivity: 'base' });
+                });
+
+            if (list.length === 0) {
+                return customAlert("Tidak ada data siswa yang dapat diekspor pada filter ini.");
+            }
+
+            const rows = list.map(s => ({
+                NIS: String(s.nis || ''),
+                Nama_Siswa: String(s.nama || ''),
+                Jenis_Kelamin: String(s.jenis_kelamin || ''),
+                Kelas: String(s.kelas || '')
+            }));
+
+            const ws = XLSX.utils.json_to_sheet(rows, { header: ["NIS", "Nama_Siswa", "Jenis_Kelamin", "Kelas"] });
+            ws['!cols'] = [
+                { wch: 16 },
+                { wch: 30 },
+                { wch: 15 },
+                { wch: 14 }
+            ];
+
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, "Data_Siswa");
+
+            const labelFile = kls ? `Kelas_${kls.replace(/[^a-zA-Z0-9_-]/g, '_')}` : 'Semua_Kelas';
+            XLSX.writeFile(wb, `Data_Siswa_${labelFile}.xlsx`);
+        }
+		
         /**
          * Membuat dan mengunduh file Template_Import_Siswa.xlsx menggunakan SheetJS.
          */
