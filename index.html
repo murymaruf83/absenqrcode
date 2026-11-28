@@ -2849,7 +2849,9 @@
     <div id="print-container-global"></div>
 
     <script src="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.0/js/bootstrap.bundle.min.js"></script>
-    <script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.0/js/bootstrap.bundle.min.js"></script>
+    <script src="./config.js"></script>   
+   <script>
         // =========================================================================
         // KONFIGURASI APLIKASI
         // 1. UBAH IS_PREVIEW KE false JIKA SUDAH DI-DEPLOY KE GITHUB PAGES / BLOGGER
@@ -2858,14 +2860,14 @@
         // =========================================================================
         // KONFIGURASI WHITE-LABEL (UBAH BAGIAN INI SAAT DEPLOY KE SEKOLAH BARU)
         // =========================================================================
-        const APP_CONFIG = {
+        const APP_CONFIG = Object.assign({
             APP_NAME: "Absensi Kelas Pro",
             APP_SUBTITLE: "Presensi QR Gerbang Sekolah",
             DEFAULT_SCHOOL_NAME: "Nama Sekolah",
             THEME_COLOR: "#0d6efd",
             LOGO_URL: "https://cdn-icons-png.flaticon.com/512/3135/3135715.png",
-            GAS_API_URL: "https://script.google.com/macros/s/AKfycbz4uvpE4ptMenS-1N54LnbGjbdqNz5PyrcfUWA3aQ0vL9MuzhCKOf62XJl7m-0HwoBd/exec"
-        };
+            GAS_API_URL: ""
+        }, window.APP_CONFIG || {});
         const GAS_API_URL = APP_CONFIG.GAS_API_URL;
         const SESSION_STORAGE_KEY = "absensi_qr_pro_session_v1";
 
@@ -2881,27 +2883,17 @@
         function initPWAManifestAndSW() {
             try {
                 const manifestObj = {
-                    name: "Absensi Kelas Pro - QR Gerbang",
-                    short_name: "AbsensiQR",
-                    description: "Aplikasi Presensi QR Code Gerbang Sekolah dengan Kamera & USB Scanner",
+                    name: `${APP_CONFIG.APP_NAME} - ${APP_CONFIG.APP_SUBTITLE}`,
+                    short_name: APP_CONFIG.APP_NAME.substring(0, 12),
+                    description: APP_CONFIG.APP_SUBTITLE,
                     start_url: "./",
                     display: "standalone",
                     background_color: "#f4f6f9",
-                    theme_color: "#0d6efd",
+                    theme_color: APP_CONFIG.THEME_COLOR,
                     orientation: "any",
                     icons: [
-                        {
-                            src: "https://cdn-icons-png.flaticon.com/512/3135/3135715.png",
-                            sizes: "192x192",
-                            type: "image/png",
-                            purpose: "any maskable"
-                        },
-                        {
-                            src: "https://cdn-icons-png.flaticon.com/512/3135/3135715.png",
-                            sizes: "512x512",
-                            type: "image/png",
-                            purpose: "any maskable"
-                        }
+                        { src: APP_CONFIG.LOGO_URL, sizes: "192x192", type: "image/png", purpose: "any maskable" },
+                        { src: APP_CONFIG.LOGO_URL, sizes: "512x512", type: "image/png", purpose: "any maskable" }
                     ]
                 };
 
@@ -2915,30 +2907,9 @@
 
             try {
                 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-                    const swCode = `
-                        const CACHE_NAME = 'absensi-qr-pro-v3';
-                        self.addEventListener('install', (event) => {
-                            self.skipWaiting();
-                        });
-                        self.addEventListener('activate', (event) => {
-                            event.waitUntil(self.clients.claim());
-                        });
-                        self.addEventListener('fetch', (event) => {
-                            if (event.request.method !== 'GET') return;
-                            event.respondWith(
-                                fetch(event.request).catch(() => caches.match(event.request))
-                            );
-                        });
-                    `;
-                    const swBlob = new Blob([swCode], { type: 'application/javascript' });
-                    const swUrl = URL.createObjectURL(swBlob);
-                    navigator.serviceWorker.register(swUrl).catch(() => {
-                        navigator.serviceWorker.register('./sw.js').catch(() => {});
-                    });
+                    navigator.serviceWorker.register('./sw.js').catch(() => {});
                 }
-            } catch (e) {
-                // Abaikan bila dijalankan pada preview sandbox tanpa dukungan Service Worker
-            }
+            } catch (e) {}
         }
 
         window.addEventListener('beforeinstallprompt', (e) => {
@@ -3204,7 +3175,7 @@
 
             // 4. Konfigurasi GAS_API_URL belum diganti
             hideLoader();
-            customAlert("URL API Google Apps Script (GAS_API_URL) belum diatur!\n\nSilakan tempel URL Web App (/exec) Anda pada variabel GAS_API_URL di bagian atas kode script, atau ubah IS_PREVIEW menjadi true untuk pengujian lokal.");
+           customAlert("URL API Google Apps Script (GAS_API_URL) belum diatur!\n\nSilakan tempel URL Web App (/exec) Anda pada file config.js.");
         }
         
         function saveSessionState_(user, token) {
@@ -5914,11 +5885,21 @@
 
             if (list.length === 0) return customAlert("Tidak ada data siswa untuk dicetak.");
 
-            const namaSekolah = STATE.pengaturan.nama_sekolah || "Sekolah";
+            const namaSekolah = STATE.pengaturan.nama_sekolah || APP_CONFIG.DEFAULT_SCHOOL_NAME;
             const labelFilter = kls
                 ? (typeof formatLabelKelas === 'function' ? formatLabelKelas(kls) : `Kelas ${kls}`)
                 : 'Semua Kelas';
 
+            if (list.length > 100) {
+                return customConfirm(
+                    `Anda akan mencetak ${list.length} kartu QR sekaligus (${labelFilter}).\n\nAgar browser tidak lambat, sangat disarankan mencetak per kelas (pilih kelas pada filter terlebih dahulu).\n\nTetap lanjutkan cetak semua?`,
+                    () => eksekusiCetakKartuQR_(list, namaSekolah, labelFilter)
+                );
+            }
+            eksekusiCetakKartuQR_(list, namaSekolah, labelFilter);
+        }
+
+        function eksekusiCetakKartuQR_(list, namaSekolah, labelFilter) {
             const container = document.getElementById('print-container-global');
             container.innerHTML = `
                 <div style="text-align:center; margin-bottom:6mm;">
@@ -5959,7 +5940,7 @@
                     </div>
                     <div class="qr-card-footer">
                         <span>Scan QR di Gerbang Sekolah</span>
-                        <span>Absensi Kelas Pro</span>
+                        <span>${escapeHTML(APP_CONFIG.APP_NAME)}</span>
                     </div>`;
                 grid.appendChild(card);
 
@@ -6441,7 +6422,8 @@
                 filteredList.sort((a, b) => (b.t - a.t) || String(a.nama || '').localeCompare(String(b.nama || ''), 'id'));
             }
 
-            const totalItems = filteredList.length;
+            REKAP_STATE.filteredSiswa = filteredList;
+			const totalItems = filteredList.length;
             const totalPages = Math.max(1, Math.ceil(totalItems / REKAP_SISWA_PER_PAGE));
 
             if (REKAP_STATE.siswaPage > totalPages) REKAP_STATE.siswaPage = totalPages;
@@ -6488,9 +6470,9 @@
             const sumTotal = sum.h + sum.t + sum.i + sum.s + sum.a;
             const sumPersen = sumTotal > 0 ? Number((((sum.h + sum.t) / sumTotal) * 100).toFixed(1)) : 0;
             const sumKet = sumTotal > 0
-                ? `H: ${sum.h} | T: ${sum.t} | I: ${sum.i} | S: ${sum.s} | A: ${sum.a} (Hadir ${sumPersen}%)`
+			    ? `H: ${sum.h} | T: ${sum.t} | I: ${sum.i} | S: ${sum.s} | A: ${sum.a} (Hadir ${sumPersen}%)`
                 : 'Belum ada data presensi';
-
+            REKAP_STATE.filteredSiswaTotals = { ...sum, total: sumTotal, persen: sumPersen, keterangan: sumKet }; 
             const labelTotal = (keyword || filterStatus !== 'all') ? 'TOTAL HASIL FILTER' : 'TOTAL KESELURUHAN';
             tf.innerHTML = `
                 <tr>
@@ -6577,7 +6559,8 @@
                     return String(a.nama || '').localeCompare(String(b.nama || ''), 'id', { sensitivity: 'base' });
                 });
             }
-
+            
+			REKAP_STATE.filteredDetail = filteredRows;
             const totalItems = filteredRows.length;
             if (totalItems === 0) {
                 const emptyText = allRows.length === 0
@@ -6661,8 +6644,9 @@
             });
             XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(waktuRows), "Rekap_HTISA_Periode");
 
-            // Sheet 2: Rekap Jumlah H.T.I.S.A Per Siswa
-            const siswaRows = REKAP_STATE.summarySiswa.map((r, idx) => ({
+            // Sheet 2: Rekap Jumlah H.T.I.S.A Per Siswa (mengikuti Filter & Urut aktif)
+            const listSiswaExport = REKAP_STATE.filteredSiswa || REKAP_STATE.summarySiswa || [];
+            const siswaRows = listSiswaExport.map((r, idx) => ({
                 No: idx + 1,
                 NIS: r.nis,
                 Nama_Siswa: r.nama,
@@ -6679,8 +6663,9 @@
             }));
             XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(siswaRows), "Rekap_HTISA_Siswa");
 
-            // Sheet 3: Detail Log Scan
-            const detailRows = STATE.rekapData.map((r, idx) => ({
+            // Sheet 3: Detail Log Scan (mengikuti Filter & Urut aktif)
+            const listDetailExport = REKAP_STATE.filteredDetail || STATE.rekapData || [];
+            const detailRows = listDetailExport.map((r, idx) => ({
                 No: idx + 1,
                 Tanggal: r.tanggal,
                 NIS: r.nis,
@@ -6745,9 +6730,10 @@
             const subjudul = `Periode: ${REKAP_STATE.periodeLabel} | Kelas: ${kls || 'Semua Kelas'}`;
 
             if (REKAP_STATE.activeTab === 'detail') {
-                if (STATE.rekapData.length === 0) return customAlert("Tidak ada data log rekap untuk dicetak.");
-                return cetakTabelHTML("REKAPITULASI DETAIL PRESENSI GERBANG QR", subjudul, STATE.rekapData);
-            }
+              const detailPrint = REKAP_STATE.filteredDetail || STATE.rekapData || [];
+              if (detailPrint.length === 0) return customAlert("Tidak ada data log rekap untuk dicetak.");
+              return cetakTabelHTML("REKAPITULASI DETAIL PRESENSI GERBANG QR", subjudul, detailPrint);
+          }
 
             const tot = REKAP_STATE.totals;
             const todayIndo = new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -6760,8 +6746,9 @@
             let tbodyHtml = '';
 
             if (isTabSiswa) {
-                const list = REKAP_STATE.summarySiswa || [];
-                if (list.length === 0) return customAlert("Tidak ada data rekap siswa untuk dicetak.");
+              const list = REKAP_STATE.filteredSiswa || REKAP_STATE.summarySiswa || [];
+              const totSiswa = REKAP_STATE.filteredSiswaTotals || tot;
+              if (list.length === 0) return customAlert("Tidak ada data rekap siswa untuk dicetak.");
                 theadHtml = `
                     <tr style="background:#eee;">
                         <th style="padding:5px;">No</th>
@@ -6796,8 +6783,8 @@
                     </tr>`).join('') + `
                     <tr style="background:#f3f3f3; font-weight:bold;">
                         <td colspan="5" style="padding:5px;">TOTAL KESELURUHAN</td>
-                        <td>${tot.h}</td><td>${tot.t}</td><td>${tot.i}</td><td>${tot.s}</td><td>${tot.a}</td>
-                        <td>${tot.total}</td><td>${tot.persen}%</td>
+                        <td>${totSiswa.h}</td><td>${totSiswa.t}</td><td>${totSiswa.i}</td><td>${totSiswa.s}</td><td>${tot.a}</td>
+                        <td>${totSiswa.total}</td><td>${totSiswa.persen}%</td>
                         <td style="text-align:left; padding:5px;">${escapeHTML(tot.keterangan)}</td>
                     </tr>`;
             } else {
