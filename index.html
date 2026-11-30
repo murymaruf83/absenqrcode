@@ -36,7 +36,20 @@
             overflow-x: hidden;
         }
         .hidden { display: none !important; }
-
+        
+		/* Mencegah blok/copy teks sembarangan, kecuali di kolom input */
+        body {
+            -webkit-user-select: none;
+            -moz-user-select: none;
+            -ms-user-select: none;
+            user-select: none;
+        }
+        input, textarea, select {
+            -webkit-user-select: text !important;
+            -moz-user-select: text !important;
+            user-select: text !important;
+        }
+		
         /* App Bar */
         .app-bar {
             background-color: var(--primary-color);
@@ -1225,7 +1238,14 @@
                     </div>
                     <div class="d-flex align-items-center gap-2">
                         <div class="bg-dark text-white px-3 py-1 rounded clock-live fs-5" id="jam-digital-gerbang">00:00:00</div>
-                        <button class="btn btn-sm btn-outline-dark fw-bold" id="btn-kiosk-toggle" onclick="toggleKioskMode()">
+                        <!-- Toggle Mode Fast-Scan (Sekolah Besar >1000 Siswa) -->
+<div class="form-check form-switch bg-light border border-warning rounded px-3 py-1 m-0 d-flex align-items-center gap-2" title="Validasi lokal instan & kirim batch ke server tiap 15 siswa / 15 detik">
+    <input class="form-check-input m-0" type="checkbox" role="switch" id="toggle-fast-scan" onchange="toggleFastScanMode(this.checked)">
+    <label class="form-check-label small fw-bold text-dark m-0" for="toggle-fast-scan" style="cursor:pointer;">
+        <i class="fas fa-bolt text-warning me-1"></i> Fast-Scan
+    </label>
+</div>
+						<button class="btn btn-sm btn-outline-dark fw-bold" id="btn-kiosk-toggle" onclick="toggleKioskMode()">
                             <i class="fas fa-expand me-1"></i> Mode Gerbang
                         </button>
                     </div>
@@ -1295,6 +1315,9 @@
                                 <label for="input-usb-qr" class="form-label small fw-bold text-primary mb-1">
                                     <i class="fas fa-barcode me-1"></i> Input USB Scanner / Ketik NIS Manual
                                 </label>
+								if (typeof fastScanEnabled !== 'undefined' && fastScanEnabled) {
+    return prosesFastScanLokal_(nis);
+}
                                 <form onsubmit="event.preventDefault(); submitManualQR();">
                                     <div class="input-group">
                                         <input type="text" id="input-usb-qr" class="form-control fw-bold border-primary" placeholder="Arahkan kursor &amp; scan..." autocomplete="off">
@@ -2880,6 +2903,56 @@
         }, window.APP_CONFIG || {});
         const GAS_API_URL = APP_CONFIG.GAS_API_URL;
         const SESSION_STORAGE_KEY = "absensi_qr_pro_session_v1";
+		
+		// =========================================================================
+        // PROTEKSI ANTARMUKA: BLOKIR KLIK KANAN & SHORTCUT INSPECT / VIEW SOURCE
+        // =========================================================================
+        document.addEventListener('contextmenu', function (e) {
+            e.preventDefault();
+        });
+
+        document.addEventListener('keydown', function (e) {
+            const key = (e.key || '').toLowerCase();
+            const isCtrlOrCmd = e.ctrlKey || e.metaKey;
+
+            // Blokir F12, Ctrl+Shift+I/J/C (DevTools), Ctrl+U (View Source), Ctrl+S (Save Page)
+            if (
+                e.key === 'F12' ||
+                (isCtrlOrCmd && e.shiftKey && ['i', 'j', 'c'].includes(key)) ||
+                (isCtrlOrCmd && ['u', 's'].includes(key))
+            ) {
+                e.preventDefault();
+                return false;
+            }
+        });
+		
+		// =========================================================================
+        // DOMAIN LOCK (UBAH DAFTAR DOMAIN SESUAI DOMAIN RESMI SEKOLAH PEMBELI)
+        // =========================================================================
+        (function cekDomainResmi_() {
+            const ALLOWED_HOSTS = [
+                "muryMaruf83.github.io".toLowerCase(), // Ganti dengan domain resmi sekolah pembeli
+                "localhost",
+                "127.0.0.1"
+            ];
+            const currentHost = (window.location.hostname || '').toLowerCase();
+            const isAllowed = ALLOWED_HOSTS.some(h => currentHost === h || currentHost.endsWith('.' + h));
+
+            if (!isAllowed) {
+                document.addEventListener('DOMContentLoaded', () => {
+                    document.body.innerHTML = `
+                        <div style="display:flex;align-items:center;justify-content:center;min-height:100vh;background:#0f172a;color:#fff;font-family:sans-serif;text-align:center;padding:24px;">
+                            <div style="max-width:440px;background:#1e293b;padding:28px;border-radius:14px;border:1px solid #ef4444;">
+                                <h3 style="color:#f87171;margin-top:0;">Lisensi Tidak Valid</h3>
+                                <p style="font-size:14px;line-height:1.6;color:#cbd5e1;">
+                                    Aplikasi ini hanya terdaftar untuk domain resmi sekolah pembeli dan tidak diizinkan dijalankan di <strong>${currentHost || 'perangkat lokal'}</strong>.
+                                </p>
+                            </div>
+                        </div>`;
+                });
+                throw new Error("Unauthorized domain.");
+            }
+        })();
 
         // =========================================================================
         // INISIALISASI PWA (MANIFEST DINAMIS & SERVICE WORKER AMAN)
@@ -8600,6 +8673,174 @@
                 }
             }, 1000);
         });
+		
+		// =========================================================================
+// MODE FAST-SCAN (SEKOLAH BESAR > 1.000 SISWA)
+// Validasi Lokal Instan (0.1 dtk) + Kirim Batch Otomatis Tiap 15 Data / 15 Detik
+// =========================================================================
+const FAST_SCAN_KEY = 'absensi_fast_scan_mode';
+const FAST_SCAN_BATCH_SIZE = 15;       // Otomatis kirim tiap 15 siswa
+const FAST_SCAN_INTERVAL_MS = 15000;   // Atau otomatis kirim tiap 15 detik
+let fastScanEnabled = false;
+let fastScanTimer = null;
+let fastScanRecentMap = {};            // Anti-double scan lokal (memori sementara)
+let isFastSyncing = false;
+
+function initFastScanUI() {
+    fastScanEnabled = localStorage.getItem(FAST_SCAN_KEY) === '1';
+    const chk = document.getElementById('toggle-fast-scan');
+    if (chk) chk.checked = fastScanEnabled;
+    if (fastScanEnabled) startFastScanAutoSync();
+}
+
+function toggleFastScanMode(isChecked) {
+    fastScanEnabled = !!isChecked;
+    localStorage.setItem(FAST_SCAN_KEY, fastScanEnabled ? '1' : '0');
+
+    if (fastScanEnabled) {
+        startFastScanAutoSync();
+        customAlert('Mode Fast-Scan AKTIF!\nScan QR kini divalidasi instan secara lokal dan dikirim rombongan ke server setiap 15 siswa atau 15 detik.');
+    } else {
+        stopFastScanAutoSync();
+        // Langsung kirim sisa antrean jika masih ada saat mode dimatikan
+        flushFastScanBatch_(true);
+        customAlert('Mode Fast-Scan NONAKTIF.\nAplikasi kembali ke Mode Real-time standar.');
+    }
+}
+
+function startFastScanAutoSync() {
+    stopFastScanAutoSync();
+    fastScanTimer = setInterval(() => {
+        flushFastScanBatch_(false);
+    }, FAST_SCAN_INTERVAL_MS);
+}
+
+function stopFastScanAutoSync() {
+    if (fastScanTimer) {
+        clearInterval(fastScanTimer);
+        fastScanTimer = null;
+    }
+}
+
+/**
+ * Pemroses Scan Instan Lokal (Dipanggil saat Mode Fast-Scan aktif)
+ */
+function prosesFastScanLokal_(nisRaw) {
+    const nis = String(nisRaw || '').trim().toUpperCase();
+    if (!nis) return;
+
+    const siswa = (STATE.siswa || []).find(s => String(s.nis || '').trim().toUpperCase() === nis);
+    const jamSekarang = getCurrentTimeStr();
+    const today = getTodayStr();
+
+    // 1. Cek apakah NIS ada di database lokal
+    if (!siswa) {
+        playBeep('error');
+        tampilkanHasilFastScan_('state-error', 'bg-danger', 'TIDAK TERDAFTAR', `NIS "${nis}" tidak ditemukan di data siswa.`, null, jamSekarang);
+        return;
+    }
+
+    // 2. Cek Cooldown lokal (mencegah double scan dalam 2 menit)
+    const nowMs = Date.now();
+    if (fastScanRecentMap[nis] && (nowMs - fastScanRecentMap[nis] < 120000)) {
+        playBeep('warning');
+        tampilkanHasilFastScan_('state-warning', 'bg-warning text-dark', 'SUDAH DISCAN', `${siswa.nama} baru saja dipindai. Lewati antrean.`, siswa, jamSekarang);
+        return;
+    }
+    fastScanRecentMap[nis] = nowMs;
+
+    // 3. Tentukan status tampilan secara lokal berdasarkan Pengaturan Jam
+    const cfg = STATE.pengaturan || {};
+    const mNow = timeToMinutes(jamSekarang);
+    const mMasuk = timeToMinutes(cfg.jam_masuk || '07:15');
+    const mPulang = timeToMinutes(cfg.jam_pulang || '14:05');
+    const batasAlpa = isNaN(parseInt(cfg.batas_alpa_menit, 10)) ? 60 : parseInt(cfg.batas_alpa_menit, 10);
+    const selisihTelat = mNow - mMasuk;
+
+    let cardClass = 'state-hadir', badgeClass = 'bg-success', badgeText = 'HADIR (FAST-SCAN)', pesan = 'Tercatat Tepat Waktu (Antrean Batch)';
+    if (mNow >= mPulang) {
+        cardClass = 'state-pulang'; badgeClass = 'bg-success'; badgeText = 'PULANG (FAST-SCAN)'; pesan = 'Scan Pulang Tercatat (Antrean Batch)';
+    } else if (batasAlpa > 0 && selisihTelat > batasAlpa) {
+        cardClass = 'state-error'; badgeClass = 'bg-danger'; badgeText = 'ALPA OTOMATIS'; pesan = `Terlambat ${selisihTelat} menit (Melebihi batas ${batasAlpa} mnt)`;
+    } else if (selisihTelat > 0) {
+        cardClass = 'state-terlambat'; badgeClass = 'bg-orange'; badgeText = 'TERLAMBAT'; pesan = `Terlambat ${selisihTelat} menit (Antrean Batch)`;
+    }
+
+    playBeep(cardClass === 'state-terlambat' ? 'warning' : 'success');
+    tampilkanHasilFastScan_(cardClass, badgeClass, badgeText, pesan, siswa, jamSekarang);
+
+    // 4. Simpan ke antrean lokal (menggunakan mekanisme offline queue yang sudah ada)
+    const queue = JSON.parse(localStorage.getItem('absensi_offline_queue_v1') || '[]');
+    queue.push({ nis: siswa.nis, tanggal: today, jam: jamSekarang });
+    localStorage.setItem('absensi_offline_queue_v1', JSON.stringify(queue));
+    updateFastScanBanner_(queue.length);
+
+    // 5. Jika antrean mencapai 15 siswa, langsung kirim rombongan di latar belakang
+    if (queue.length >= FAST_SCAN_BATCH_SIZE) {
+        flushFastScanBatch_(false);
+    }
+}
+
+function tampilkanHasilFastScan_(cardClass, badgeClass, badgeText, pesan, siswa, jamScan) {
+    const card = document.getElementById('scan-display-card');
+    document.getElementById('scan-standby').classList.add('hidden');
+    document.getElementById('scan-result-content').classList.remove('hidden');
+    card.className = 'scan-display-card p-4 shadow-sm h-100 ' + cardClass;
+
+    const badge = document.getElementById('res-status-badge');
+    badge.className = 'badge fs-5 px-3 py-2 shadow-sm ' + badgeClass;
+    badge.innerText = badgeText;
+
+    document.getElementById('res-jam-scan').innerText = jamScan;
+    const banner = document.getElementById('res-pesan-banner');
+    banner.className = 'alert py-2 px-3 fw-semibold mb-3 alert-info';
+    banner.innerText = pesan;
+
+    document.getElementById('res-nis').innerText = siswa ? siswa.nis : '-';
+    document.getElementById('res-nama').innerText = siswa ? siswa.nama : '-';
+    document.getElementById('res-jk').innerText = siswa ? (siswa.jenis_kelamin === 'P' ? 'Perempuan (P)' : 'Laki-laki (L)') : '-';
+    document.getElementById('res-kelas').innerText = siswa ? siswa.kelas : '-';
+    document.getElementById('res-jam-detail').innerText = `Scan: ${jamScan} (Mode Fast-Scan)`;
+}
+
+function updateFastScanBanner_(count) {
+    const banner = document.getElementById('offline-queue-banner');
+    const txt = document.getElementById('offline-queue-text');
+    if (!banner || !txt) return;
+    if (count > 0) {
+        txt.innerText = `${count} data scan di antrean Fast-Scan (otomatis terkirim ke server).`;
+        banner.classList.remove('hidden');
+    } else {
+        banner.classList.add('hidden');
+    }
+}
+
+/**
+ * Mengirim antrean secara diam-diam (tanpa memunculkan loader layar penuh)
+ */
+function flushFastScanBatch_(showNotif) {
+    if (isFastSyncing || !navigator.onLine) return;
+    const queue = JSON.parse(localStorage.getItem('absensi_offline_queue_v1') || '[]');
+    if (queue.length === 0) return;
+
+    isFastSyncing = true;
+    const batchToSend = queue.slice(); // Salin antrean saat ini
+
+    callBackend('syncOfflineScanBatch_server', [JSON.stringify(batchToSend)], (res) => {
+        isFastSyncing = false;
+        if (res && res.success) {
+            // Hapus hanya data yang baru saja terkirim (jika ada scan baru masuk saat proses kirim, tetap aman)
+            const currentQueue = JSON.parse(localStorage.getItem('absensi_offline_queue_v1') || '[]');
+            const remaining = currentQueue.slice(batchToSend.length);
+            localStorage.setItem('absensi_offline_queue_v1', JSON.stringify(remaining));
+            updateFastScanBanner_(remaining.length);
+            if (showNotif) customAlert(res.message);
+        }
+    }, false); // Parameter false = kirim di latar belakang tanpa munculkan spinner loading
+}
+
+// Jalankan inisialisasi saat halaman dimuat
+document.addEventListener('DOMContentLoaded', initFastScanUI);
     </script>
 </body>
 </html>
