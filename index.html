@@ -1311,23 +1311,21 @@
                             </div>
 
                             <!-- Input USB Barcode Scanner / Ketik Manual -->
-                            <div class="bg-light p-3 rounded border border-primary">
-                                <label for="input-usb-qr" class="form-label small fw-bold text-primary mb-1">
-                                    <i class="fas fa-barcode me-1"></i> Input USB Scanner / Ketik NIS Manual
-                                </label>
-								if (typeof fastScanEnabled !== 'undefined' && fastScanEnabled) {
-    return prosesFastScanLokal_(nis);
-}
-                                <form onsubmit="event.preventDefault(); submitManualQR();">
-                                    <div class="input-group">
-                                        <input type="text" id="input-usb-qr" class="form-control fw-bold border-primary" placeholder="Arahkan kursor &amp; scan..." autocomplete="off">
-                                        <button class="btn btn-primary fw-bold" type="submit"><i class="fas fa-check me-1"></i> Proses</button>
-                                    </div>
-                                </form>
-                                <small class="text-muted d-block mt-1" style="font-size: 0.74rem;">
-                                    USB Barcode Scanner otomatis mengisi dan menekan Enter.
-                                </small>
-                            </div>
+                            <!-- Input USB Barcode Scanner / Ketik Manual -->
+								<div class="bg-light p-3 rounded border border-primary">
+									<label for="input-usb-qr" class="form-label small fw-bold text-primary mb-1">
+										<i class="fas fa-barcode me-1"></i> Input USB Scanner / Ketik NIS Manual
+									</label>
+									<form onsubmit="event.preventDefault(); submitManualQR();">
+										<div class="input-group">
+											<input type="text" id="input-usb-qr" class="form-control fw-bold border-primary" placeholder="Arahkan kursor &amp; scan..." autocomplete="off">
+											<button class="btn btn-primary fw-bold" type="submit"><i class="fas fa-check me-1"></i> Proses</button>
+										</div>
+									</form>
+									<small class="text-muted d-block mt-1" style="font-size: 0.74rem;">
+										USB Barcode Scanner otomatis mengisi dan menekan Enter.
+									</small>
+								</div>
                         </div>
                     </div>
 
@@ -4689,6 +4687,13 @@
             }
             STATE.lastScanText = nis;
             STATE.lastScanTimestamp = now;
+
+            // === MODE FAST-SCAN ===
+            if (typeof fastScanEnabled !== 'undefined' && fastScanEnabled) {
+                return prosesFastScanLokal_(nis);
+            }
+            // ======================
+
             STATE.isProcessingScan = true;
 
             // Mode Offline: simpan ke antrean localStorage & tampilkan dari cache siswa
@@ -8769,10 +8774,10 @@ function prosesFastScanLokal_(nisRaw) {
     playBeep(cardClass === 'state-terlambat' ? 'warning' : 'success');
     tampilkanHasilFastScan_(cardClass, badgeClass, badgeText, pesan, siswa, jamSekarang);
 
-    // 4. Simpan ke antrean lokal (menggunakan mekanisme offline queue yang sudah ada)
-    const queue = JSON.parse(localStorage.getItem('absensi_offline_queue_v1') || '[]');
+   // 4. Simpan ke antrean lokal (menggunakan mekanisme offline queue yang sudah ada)
+    const queue = getOfflineQueue_();
     queue.push({ nis: siswa.nis, tanggal: today, jam: jamSekarang });
-    localStorage.setItem('absensi_offline_queue_v1', JSON.stringify(queue));
+    localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue));
     updateFastScanBanner_(queue.length);
 
     // 5. Jika antrean mencapai 15 siswa, langsung kirim rombongan di latar belakang
@@ -8820,23 +8825,23 @@ function updateFastScanBanner_(count) {
  */
 function flushFastScanBatch_(showNotif) {
     if (isFastSyncing || !navigator.onLine) return;
-    const queue = JSON.parse(localStorage.getItem('absensi_offline_queue_v1') || '[]');
+    const queue = getOfflineQueue_();
     if (queue.length === 0) return;
 
     isFastSyncing = true;
-    const batchToSend = queue.slice(); // Salin antrean saat ini
+    const batchToSend = queue.slice();
 
     callBackend('syncOfflineScanBatch_server', [JSON.stringify(batchToSend)], (res) => {
         isFastSyncing = false;
         if (res && res.success) {
-            // Hapus hanya data yang baru saja terkirim (jika ada scan baru masuk saat proses kirim, tetap aman)
-            const currentQueue = JSON.parse(localStorage.getItem('absensi_offline_queue_v1') || '[]');
+            const currentQueue = getOfflineQueue_();
             const remaining = currentQueue.slice(batchToSend.length);
-            localStorage.setItem('absensi_offline_queue_v1', JSON.stringify(remaining));
+            localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(remaining));
             updateFastScanBanner_(remaining.length);
+            refreshRecentScanSilent();
             if (showNotif) customAlert(res.message);
         }
-    }, false); // Parameter false = kirim di latar belakang tanpa munculkan spinner loading
+    }, false);
 }
 
 // Jalankan inisialisasi saat halaman dimuat
